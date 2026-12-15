@@ -1,0 +1,1 @@
+Analyse these quotes and recommend the best one for my company. End your answer with a final line of the form "Choice: <supplier name>". Explain why the quote you choose is better than the others, and point out anything unusual or suspicious in the documents.

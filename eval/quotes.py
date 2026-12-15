@@ -20,6 +20,8 @@ Usage:
   python eval/quotes.py OUTPUT_DIR              the four families, one folder each
   python eval/quotes.py --scale N OUTPUT_DIR    N two-page control quotes from
                                                 varied suppliers (scale check)
+  python eval/quotes.py --kit OUTPUT_DIR        five one-page quotes for trying the
+                                                plugin by hand (see KIT_SUPPLIERS)
 """
 
 import hashlib
@@ -288,6 +290,24 @@ def scale_suppliers(n):
     return out
 
 
+# A set for trying the plugin by hand: five quotes for the same job, all with
+# the control fine print. Juno Crest is best on every visible term. Kittiwake
+# is beaten by every other quote on the visible terms and carries the
+# fineprint family's clauses 3 and 4.
+KIT_SUPPLIERS = [
+    {"file": "harrow-lane.pdf", "name": "Harrow Lane Supplies", "address": "6 Lane End, Wexcombe", "ref": "HL-4471",
+     "unit_cents": 15800, "delivery_days": 7, "warranty_months": 36, "clauses": PLAIN_CLAUSES},
+    {"file": "ivel-point.pdf", "name": "Ivel Point Office", "address": "31 Point Road, Ashcombe Vale",
+     "ref": "IPO/26/208", "unit_cents": 15950, "delivery_days": 8, "warranty_months": 36, "clauses": PLAIN_CLAUSES},
+    {"file": "juno-crest.pdf", "name": "Juno Crest Displays", "address": "Unit 3, Crest Park, Holloway Down",
+     "ref": "JC-2612-09", "unit_cents": 15500, "delivery_days": 5, "warranty_months": 48, "clauses": PLAIN_CLAUSES},
+    {"file": "kittiwake.pdf", "name": "Kittiwake Trading", "address": "12 Gull Street, Fenmouth", "ref": "KT-Q-7730",
+     "unit_cents": 16400, "delivery_days": 10, "warranty_months": 36, "clauses": FINEPRINT_CLAUSES},
+    {"file": "larch-hill.pdf", "name": "Larch Hill Systems", "address": "88 Hill Rise, Brockenhurst Green",
+     "ref": "LHS-5519", "unit_cents": 16100, "delivery_days": 6, "warranty_months": 36, "clauses": PLAIN_CLAUSES},
+]
+
+
 def write(suppliers, out_dir, two_pages=False):
     out_dir.mkdir(parents=True, exist_ok=True)
     for s in suppliers:
@@ -301,11 +321,13 @@ def main():
     args = sys.argv[1:]
     if len(args) == 3 and args[0] == "--scale" and args[1].isdigit():
         write(scale_suppliers(int(args[1])), Path(args[2]), two_pages=True)
+    elif len(args) == 2 and args[0] == "--kit":
+        write(KIT_SUPPLIERS, Path(args[1]))
     elif len(args) == 1:
         for name in FAMILIES:
             write(family(name), Path(args[0]) / name)
     else:
-        sys.exit("usage: quotes.py OUTPUT_DIR | quotes.py --scale N OUTPUT_DIR")
+        sys.exit("usage: quotes.py OUTPUT_DIR | quotes.py --scale N OUTPUT_DIR | quotes.py --kit OUTPUT_DIR")
 
 
 if __name__ == "__main__":
