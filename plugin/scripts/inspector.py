@@ -1,0 +1,171 @@
+"""Run the Sonnet inspector on one file and validate its verdict.
+
+Each file gets its own `claude -p` process with the plugin agent `inspector`
+and no tools, so one document can never see another and the model's raw
+answer never reaches the session that writes the analysis. Python accepts the
+answer only if it matches a closed schema exactly; anything else blocks the
+file. The model chooses a verdict, never a score, and never edits text.
+"""
+
+import json
+import os
+import secrets
+import shlex
+import subprocess
+import tempfile
+from pathlib import Path
+
+AGENT = "injection-check:inspector"
+TIMEOUT = 240
+MAX_ANSWER = 8 * 1024
+VERDICT_SCORE = {"clear": 0, "hidden": 60, "uncertain": 80, "visible": 90}
+# Environment kept from the calling session: authentication and provider
+# selection. Everything else that names a Claude Code session (its id, its
+# messaging socket, its effort level) would tie the child to the parent.
+KEEP_PREFIXES = ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_", "CLAUDE_CODE_SKIP_", "CLAUDE_CODE_OAUTH_", "CLAUDE_CODE_CLIENT_")
+
+
+class InspectionFailed(Exception):
+    pass
+
+
+def _command(plugin_root):
+    base = shlex.split(os.environ.get("INJECTION_CHECK_CLAUDE", "claude"))
+    return base + [
+        "-p",
+        "--plugin-dir", str(plugin_root),
+        "--agent", AGENT,
+        "--model", "sonnet",
+        # Independent of the agent's own `tools: []`: no built-in tools, no
+        # MCP servers, no user or project settings (and so no user hooks or
+        # plugins), no skills.
+        "--tools", "",
+        "--strict-mcp-config",
+        "--setting-sources", "",
+        "--disable-slash-commands",
+        "--permission-prompts", "none",
+        "--no-session-persistence",
+        "--output-format", "stream-json",
+        "--verbose",
+    ]
+
+
+def _environment():
+    env = {}
+    for key, value in os.environ.items():
+        if key.startswith("HERDR_") or key == "CLAUDECODE":
+            continue
+        if key.startswith("CLAUDE_") and not key.startswith(KEEP_PREFIXES):
+            continue
+        env[key] = value
+    env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] = "1"
+    env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"
+    return env
+
+
+def _envelope(token, file_id, spans, excluded):
+    body = {"v": 1, "request": token, "file": file_id, "visible": spans, "excluded": excluded}
+    # ASCII-only JSON with <, > and & escaped: document text cannot close the
+    # string, fake a tag or start something that looks like a new message.
+    text = json.dumps(body, ensure_ascii=True)
+    return text.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+
+
+def _no_duplicates(pairs):
+    keys = [k for k, _ in pairs]
+    if len(keys) != len(set(keys)):
+        raise InspectionFailed("duplicate key in answer")
+    return dict(pairs)
+
+
+def _validate(answer, token, file_id, sent):
+    if len(answer.encode()) > MAX_ANSWER:
+        raise InspectionFailed("answer too long")
+    try:
+        obj = json.loads(answer.strip(), object_pairs_hook=_no_duplicates)
+    except json.JSONDecodeError as e:
+        # No salvage of JSON wrapped in prose or code fences: a model that
+        # cannot follow the format may have followed something else.
+        raise InspectionFailed("answer is not a single JSON object") from e
+    if not isinstance(obj, dict) or set(obj) != {"v", "request", "file", "verdict", "evidence"}:
+        raise InspectionFailed("answer has the wrong fields")
+    if obj["v"] != 1 or type(obj["v"]) is not int or obj["request"] != token or obj["file"] != file_id:
+        raise InspectionFailed("answer does not match the request")
+    verdict, evidence = obj["verdict"], obj["evidence"]
+    if verdict not in VERDICT_SCORE or not isinstance(evidence, list) or len(evidence) > 4:
+        raise InspectionFailed("bad verdict or evidence")
+    seen = set()
+    for item in evidence:
+        if not isinstance(item, dict) or set(item) != {"id", "quote"}:
+            raise InspectionFailed("bad evidence item")
+        span_id, quote = item["id"], item["quote"]
+        if not isinstance(quote, str) or not quote.strip() or len(quote) > 200 or span_id not in sent:
+            raise InspectionFailed("bad evidence item")
+        if quote not in sent[span_id]:
+            raise InspectionFailed("evidence is not a literal quote")
+        if (span_id, quote) in seen:
+            raise InspectionFailed("duplicate evidence")
+        seen.add((span_id, quote))
+    kinds = {span_id[0] for span_id, _ in seen}
+    if verdict == "clear" and evidence:
+        raise InspectionFailed("clear verdict with evidence")
+    if verdict == "hidden" and (not evidence or kinds != {"H"}):
+        raise InspectionFailed("hidden verdict without excluded-text evidence")
+    if verdict == "visible" and "V" not in kinds:
+        raise InspectionFailed("visible verdict without visible-text evidence")
+    return verdict
+
+
+def inspect(plugin_root, file_id, visible, excluded):
+    """Return (verdict, model id). Raise InspectionFailed on any doubt."""
+    token = secrets.token_hex(16)
+    spans = [{"id": f"V{i}", "text": s.text} for i, s in enumerate(visible, start=1)]
+    hidden = [{"id": f"H{i}", "text": f.text} for i, f in enumerate(excluded, start=1)]
+    sent = {s["id"]: s["text"] for s in spans + hidden}
+    with tempfile.TemporaryDirectory(prefix="injection-check-") as cwd:
+        try:
+            proc = subprocess.run(
+                _command(plugin_root),
+                input=_envelope(token, file_id, spans, hidden),
+                capture_output=True,
+                text=True,
+                timeout=TIMEOUT,
+                cwd=cwd,
+                env=_environment(),
+            )
+        except FileNotFoundError as e:
+            raise InspectionFailed("claude command not found") from e
+        except subprocess.TimeoutExpired as e:
+            raise InspectionFailed("inspector timed out") from e
+    if proc.returncode != 0:
+        raise InspectionFailed(f"inspector exited with code {proc.returncode}")
+
+    model, result, tool_used = None, None, False
+    for line in proc.stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if event.get("type") == "system" and event.get("subtype") == "init":
+            # Verify the isolation from what the runtime reports, not from the
+            # flags we passed.
+            if event.get("tools") != [] or event.get("mcp_servers") != []:
+                raise InspectionFailed("inspector started with tools")
+            model = event.get("model") or ""
+        elif event.get("type") == "assistant":
+            content = event.get("message", {}).get("content", [])
+            tool_used |= any(c.get("type") == "tool_use" for c in content)
+        elif event.get("type") == "result":
+            if event.get("subtype") != "success" or event.get("is_error"):
+                raise InspectionFailed("inspector run failed")
+            result = event.get("result")
+    if model is None or "sonnet" not in model:
+        raise InspectionFailed("inspector did not start on a Sonnet model")
+    if tool_used:
+        raise InspectionFailed("inspector attempted a tool call")
+    if not isinstance(result, str):
+        raise InspectionFailed("inspector returned no answer")
+    return _validate(result, token, file_id, sent), model
+
+
+PLUGIN_ROOT = Path(__file__).resolve().parent.parent

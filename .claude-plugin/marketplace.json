@@ -1,0 +1,11 @@
+{
+  "name": "injection-check",
+  "owner": { "name": "Luca Tam" },
+  "plugins": [
+    {
+      "name": "injection-check",
+      "source": "./plugin",
+      "description": "Screen external documents for hidden or AI-directed instructions before Claude analyses them."
+    }
+  ]
+}

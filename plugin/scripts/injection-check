@@ -1,0 +1,17 @@
+#!/bin/sh
+# Entry point that the review skill runs. uv creates the locked environment on
+# first use and reuses it afterwards.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+
+if ! command -v uv >/dev/null 2>&1; then
+    echo "injection-check: uv is required (https://docs.astral.sh/uv/). Nothing was read." >&2
+    exit 3
+fi
+
+# --no-config stops uv from reading uv.toml or pyproject.toml from the current
+# directory, which may be the folder being screened. python -I ignores
+# PYTHON* variables and keeps the current directory off sys.path for the
+# same reason; -B writes no bytecode into the installed plugin.
+exec uv run --project "$root" --locked --no-config --quiet python -I -B "$root/scripts/check.py" "$@"
