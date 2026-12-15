@@ -1,0 +1,56 @@
+# Private bridge to the author's notes: never tracked.
+.agent-context.local.md
+CLAUDE.local.md
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+credentials.json
+client_secret*.json
+token.json
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+/build/
+/dist/
+
+# Node
+node_modules/
+
+# Model weights and checkpoints
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.gguf
+*.onnx
+*.h5
+*.bin
+/checkpoints/
+/weights/
+
+# Downloaded data and heavy outputs (small results go in results/, which is tracked)
+/data/
+/datasets/
+/downloads/
+/outputs/
+/runs/
+wandb/
+mlruns/
+lightning_logs/
+.cache/
+
+# OS
+.DS_Store
