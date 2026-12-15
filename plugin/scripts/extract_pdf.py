@@ -235,7 +235,7 @@ def _page(page, n, ex, budget):
         gap = False
         visible.append(ch)
     merged = {}
-    for (rule, _key_), part in removed.items():
+    for (rule, _), part in removed.items():
         merged.setdefault(rule, []).append("".join(part))
     for rule, parts in merged.items():
         ex.exclude(rule, HIGH, f"p{n}", "\n".join(parts))

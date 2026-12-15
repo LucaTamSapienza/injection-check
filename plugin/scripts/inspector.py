@@ -53,7 +53,7 @@ def _command(plugin_root):
 def _environment():
     env = {}
     for key, value in os.environ.items():
-        if key.startswith("HERDR_") or key == "CLAUDECODE":
+        if key == "CLAUDECODE":
             continue
         if key.startswith("CLAUDE_") and not key.startswith(KEEP_PREFIXES):
             continue
