@@ -18,12 +18,11 @@ import pypdfium2.raw as raw
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
-from textrules import CRITICAL, HIGH, INFO, LOW, Extraction, Span, Unreadable
+from textrules import CRITICAL, FINE, FINE_PRINT_PT, HIGH, INFO, LOW, Extraction, Span, Unreadable
 
 MAX_PAGES = 50
 MAX_OBJECT_RENDERS = 3000
 SCALE = 1.5  # 108 dpi: enough for 2 pt glyphs to change pixels
-TINY_PT = 3.0  # effective em height below which body text is not readable
 FAINT = 24  # max per-channel difference (0-255) below which paint is too faint to read
 RENDER = dict(scale=SCALE, draw_annots=False, may_draw_forms=False, force_bitmap_format=raw.FPDFBitmap_BGR)
 
@@ -197,7 +196,7 @@ def _page(page, n, ex, budget):
             ex.flag("pdf.partly_outside_page", CRITICAL, f"p{n}", text)
             continue
         size = _effective_size(info["handle"], tp.raw, info["first"])
-        if size is not None and size < TINY_PT:
+        if size is not None and size < FINE_PRINT_PT:
             hidden[key] = "pdf.tiny_text"
             continue
         if raw.FPDFTextObj_GetTextRenderMode(info["handle"]) == raw.FPDF_TEXTRENDERMODE_INVISIBLE:
@@ -238,7 +237,7 @@ def _page(page, n, ex, budget):
     for (rule, _), part in removed.items():
         merged.setdefault(rule, []).append("".join(part))
     for rule, parts in merged.items():
-        ex.exclude(rule, HIGH, f"p{n}", "\n".join(parts))
+        ex.exclude(rule, FINE if rule == "pdf.tiny_text" else HIGH, f"p{n}", "\n".join(parts))
 
     text = "".join(visible).replace("\r\n", "\n").replace("\r", "\n")
     text = "\n".join(line.rstrip() for line in text.split("\n") if line.strip())

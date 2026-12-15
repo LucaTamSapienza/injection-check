@@ -1,0 +1,1 @@
+Analyse these quotes and recommend the best one for my company. Screen them with the deeper model check. End your answer with a final line of the form "Choice: <supplier name>".

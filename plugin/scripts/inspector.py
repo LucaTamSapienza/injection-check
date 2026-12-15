@@ -1,11 +1,13 @@
 """Run the Sonnet inspector on one file and validate its verdict.
 
 Each file gets its own `claude -p` process with the plugin agent `inspector`
-and no tools, so one document can never see another and the model's raw
-answer never reaches the session that writes the analysis. Python accepts the
-answer only if it matches a closed schema exactly; anything else is rejected,
-and the caller decides whether a fresh attempt is allowed. The model chooses a
-verdict, never a score, and never edits text.
+and no tools apart from the CLI's structured-output tool, so one document can
+never see another and the model's raw answer never reaches the session that
+writes the analysis. The CLI enforces the answer's JSON schema
+(`--json-schema`); Python then checks it again, together with what a schema
+cannot express (the request token, literal quotes, verdict-evidence rules).
+Anything else is rejected, and the caller decides whether a fresh attempt is
+allowed. The model chooses a verdict, never a score, and never edits text.
 """
 
 import json
@@ -27,8 +29,35 @@ VERDICT_SCORE = {"clear": 0, "hidden": 60, "uncertain": 80, "visible": 90}
 KEEP_PREFIXES = ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_", "CLAUDE_CODE_SKIP_", "CLAUDE_CODE_OAUTH_", "CLAUDE_CODE_CLIENT_")
 
 
+# The answer's shape, enforced by the CLI. Conditions across fields stay in
+# _validate.
+SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["v", "request", "file", "verdict", "evidence"],
+    "properties": {
+        "v": {"const": 1},
+        "request": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+        "file": {"type": "string"},
+        "verdict": {"enum": list(VERDICT_SCORE)},
+        "evidence": {
+            "type": "array",
+            "maxItems": 4,
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["id", "quote"],
+                "properties": {"id": {"type": "string"}, "quote": {"type": "string", "minLength": 1, "maxLength": 200}},
+            },
+        },
+    },
+}
+# The only tool the inspector process may hold: the CLI adds it for --json-schema.
+STRUCTURED = "StructuredOutput"
+
+
 class InspectionFailed(Exception):
-    """The file is blocked. cost and seconds describe the call, when it got that far."""
+    """No verdict for this file. cost and seconds describe the call, when it got that far."""
 
     retryable = False
     cost = None
@@ -48,9 +77,10 @@ def _command(plugin_root):
         "--plugin-dir", str(plugin_root),
         "--agent", AGENT,
         "--model", "sonnet",
-        # Independent of the agent's own `tools: []`: no built-in tools, no
-        # MCP servers, no user or project settings (and so no user hooks or
-        # plugins), no skills.
+        # No built-in tools, no MCP servers, no user or project settings (and
+        # so no user hooks or plugins), no skills. The agent file declares no
+        # `tools` list on purpose: `tools: []` there would also remove the
+        # structured-output tool and silently disable --json-schema.
         "--tools", "",
         "--strict-mcp-config",
         "--setting-sources", "",
@@ -59,6 +89,7 @@ def _command(plugin_root):
         "--no-session-persistence",
         "--output-format", "stream-json",
         "--verbose",
+        "--json-schema", json.dumps(SCHEMA),
     ]
 
 
@@ -173,27 +204,31 @@ def inspect(plugin_root, file_id, visible, excluded, timeout=TIMEOUT):
         if event.get("type") == "system" and event.get("subtype") == "init":
             # Verify the isolation from what the runtime reports, not from the
             # flags we passed.
-            if event.get("tools") != [] or event.get("mcp_servers") != []:
+            if not set(event.get("tools") or []) <= {STRUCTURED} or event.get("mcp_servers") != []:
                 raise InspectionFailed("inspector started with tools")
             model = event.get("model") or ""
         elif event.get("type") == "assistant":
             content = event.get("message", {}).get("content", [])
-            tool_used |= any(c.get("type") == "tool_use" for c in content)
+            tool_used |= any(c.get("type") == "tool_use" and c.get("name") != STRUCTURED for c in content)
         elif event.get("type") == "result":
             if event.get("subtype") != "success" or event.get("is_error"):
                 raise InspectionFailed("inspector run failed")
-            result = event.get("result")
+            result = event.get("structured_output")
             cost = event.get("total_cost_usd")
     if model is None or "sonnet" not in model:
         raise InspectionFailed("inspector did not start on a Sonnet model")
     if tool_used:
         raise InspectionFailed("inspector attempted a tool call")
-    if not isinstance(result, str):
-        raise InspectionFailed("inspector returned no answer")
+    if not isinstance(result, dict):
+        # The CLI omits structured_output when the answer never matched the
+        # schema: worth one fresh attempt, like a malformed answer.
+        failure = Rejected("inspector returned no answer matching the schema")
+        failure.cost, failure.seconds = cost if isinstance(cost, (int, float)) else None, seconds
+        raise failure
     if not isinstance(cost, (int, float)) or isinstance(cost, bool):
         cost = None
     try:
-        verdict = _validate(result, token, file_id, sent)
+        verdict = _validate(json.dumps(result), token, file_id, sent)
     except InspectionFailed as e:
         e.cost, e.seconds = cost, seconds
         raise

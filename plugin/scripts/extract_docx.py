@@ -14,7 +14,7 @@ import zipfile
 from defusedxml import ElementTree
 from defusedxml.common import DefusedXmlException
 
-from textrules import CRITICAL, HIGH, LOW, Extraction, Span, Unreadable
+from textrules import CRITICAL, FINE, FINE_PRINT_PT, HIGH, LOW, Extraction, Span, Unreadable
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 MC = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
@@ -22,7 +22,7 @@ REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 MAX_MEMBERS = 512
 MAX_UNCOMPRESSED = 64 * 1024 * 1024
 MAX_RATIO = 100  # zip bomb guard
-TINY_HALF_POINTS = 6  # w:sz is in half-points: below 3 pt
+TINY_HALF_POINTS = FINE_PRINT_PT * 2  # w:sz is in half-points
 NEAR = 24  # max per-channel difference for "same colour as the background"
 HIGHLIGHT = {
     "black": "000000", "blue": "0000FF", "cyan": "00FFFF", "green": "00FF00", "magenta": "FF00FF",
@@ -176,7 +176,7 @@ def _part(root, label, styles, ex):
             elif props.get("vanish"):
                 ex.exclude("docx.hidden_text", HIGH, loc, text)
             elif props.get("sz", 24) < TINY_HALF_POINTS:
-                ex.exclude("docx.tiny_text", HIGH, loc, text)
+                ex.exclude("docx.tiny_text", FINE, loc, text)
             elif fg and max(abs(a - b) for a, b in zip(fg, bg)) < NEAR:
                 ex.exclude("docx.same_color", HIGH, loc, text)
             else:

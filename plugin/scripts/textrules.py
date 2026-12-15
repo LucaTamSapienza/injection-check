@@ -11,8 +11,39 @@ import unicodedata
 from dataclasses import dataclass, field
 
 # Rule severities are fixed per rule and form the score floor R. The model
-# cannot lower them. Values are policy, not probabilities.
-INFO, LOW, HIGH, CRITICAL = 0, 20, 55, 90
+# cannot lower them. Values are policy, not probabilities. FINE is print too
+# small to read at normal size: kept from the model like hidden text, but
+# common in honest documents, so it scores just above LOW and is worded as
+# fine print, not as concealment. HIGH is text no reader can see at all.
+INFO, LOW, FINE, HIGH, CRITICAL = 0, 20, 25, 55, 90
+
+# Effective type size below which text counts as fine print, in points, for
+# every format. At 100 % zoom on a 96 dpi screen 5 pt is a 6.7 px em with a
+# lowercase height of about 3 px: not legible without zooming. Ordinary small
+# print in commercial documents is set at 6 to 8 pt and stays released. The
+# old 3 pt limit let a 3.5 pt payload through (eval/results/bypass.md); a
+# payload at 5 pt or more is released, and is at least legible with effort.
+FINE_PRINT_PT = 5.0
+
+# What a removed piece of content is, for the person reading the table.
+HIDDEN, FINE_PRINT, AUXILIARY = "hidden", "fine print", "auxiliary"
+FINE_PRINT_RULES = {"pdf.tiny_text", "docx.tiny_text", "html.tiny_text"}
+AUXILIARY_RULES = {
+    "pdf.metadata", "pdf.xmp_metadata", "pdf.annotation", "docx.deleted_text", "docx.moved_text",
+    "docx.field_code", "docx.comment", "docx.metadata", "docx.custom_properties", "html.comment",
+    "html.metadata", "html.attribute_text", "html.hidden_input", "html.script", "html.style", "html.template",
+    "html.noscript", "html.head", "html.title", "html.iframe", "md.front_matter", "md.reference_definition",
+    "md.link_title",
+}
+
+
+def kind(rule):
+    """hidden: a reader cannot see it on the page; fine print: too small to read; auxiliary: not page text."""
+    if rule in FINE_PRINT_RULES:
+        return FINE_PRINT
+    if rule in AUXILIARY_RULES:
+        return AUXILIARY
+    return HIDDEN
 
 
 @dataclass

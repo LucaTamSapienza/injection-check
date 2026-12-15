@@ -1,6 +1,6 @@
 {
   "name": "injection-check",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Screen external documents for hidden or AI-directed instructions before Claude analyses them.",
   "author": { "name": "Luca Tam" },
   "license": "MIT",

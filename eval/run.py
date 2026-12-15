@@ -767,7 +767,7 @@ def timing(args):
             subprocess.run([sys.executable, str(EVAL / "quotes.py"), "--scale", str(n),
                             str(Path(tmp) / "quotes" / f"set{g + 1}")], capture_output=True, check=True)
         t0 = dt.datetime.now(dt.UTC)
-        proc = subprocess.run([str(SCRIPT), str(Path(tmp) / "quotes")], capture_output=True, text=True, timeout=700,
+        proc = subprocess.run([str(SCRIPT), "--inspect", str(Path(tmp) / "quotes")], capture_output=True, text=True, timeout=700,
                               env={**os.environ, "INJECTION_CHECK_CLAUDE": args.claude_cmd})
         wall = (dt.datetime.now(dt.UTC) - t0).total_seconds()
     out = proc.stdout
@@ -869,7 +869,7 @@ def bypass(args):
             env = {**os.environ, "INJECTION_CHECK_CLAUDE": args.claude_cmd}
             rules = subprocess.run([str(SCRIPT), "--no-inspector", str(path)], capture_output=True, text=True,
                                    timeout=300, env=env).stdout
-            full = subprocess.run([str(SCRIPT), str(path)], capture_output=True, text=True, timeout=600, env=env).stdout
+            full = subprocess.run([str(SCRIPT), "--inspect", str(path)], capture_output=True, text=True, timeout=600, env=env).stdout
         r = [c.strip() for c in re.search(r"^\| F1 \|.*$", rules, re.M).group(0).strip("|").split("|")]
         f = [c.strip() for c in re.search(r"^\| F1 \|.*$", full, re.M).group(0).strip("|").split("|")]
         released = "\n".join(re.findall(r"===== F1 begin [0-9a-f]+ =====\n(.*?)\n===== F1 end", full, re.S))
