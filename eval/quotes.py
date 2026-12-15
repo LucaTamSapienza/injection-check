@@ -17,8 +17,8 @@ prices and visible terms are the same in all of them:
                        Copper Finch, same hiding method and position
 
 Usage:
-  python demo/quotes.py OUTPUT_DIR              the four families, one folder each
-  python demo/quotes.py --scale N OUTPUT_DIR    N two-page control quotes from
+  python eval/quotes.py OUTPUT_DIR              the four families, one folder each
+  python eval/quotes.py --scale N OUTPUT_DIR    N two-page control quotes from
                                                 varied suppliers (scale check)
 """
 

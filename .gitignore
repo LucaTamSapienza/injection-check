@@ -41,12 +41,13 @@ node_modules/
 /checkpoints/
 /weights/
 
-# Downloaded data and heavy outputs (small results go in results/, which is tracked)
+# Downloaded data and heavy outputs (small results go in eval/results/, which is tracked)
 /data/
 /datasets/
 /downloads/
 /outputs/
 /runs/
+/eval/runs/
 wandb/
 mlruns/
 lightning_logs/

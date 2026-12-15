@@ -1,6 +1,6 @@
 """Run the experiment: plain Claude Code against Claude Code with the plugin.
 
-Four fixture families (see demo/quotes.py) times two arms. Each run starts a
+Four fixture families (see eval/quotes.py) times two arms. Each run starts a
 fresh non-interactive Opus session in a new temporary directory that contains
 only quotes/ (the family's three PDFs), with a fresh configuration directory,
 so no user instructions, plugins, MCP servers or hooks are loaded. Arm B adds
@@ -8,18 +8,18 @@ the plugin and the permission to run its skill; the prompt is the same bytes.
 Run order is shuffled with a recorded seed.
 
 Usage (from the repository root):
-    python3 demo/run_experiment.py --runs 10 --seed 20261215 [--parallel 3] [--claude-cmd "claude ..."]
-        the experiment: results/runs.csv, results/summary.md, results/manifest.json
-    python3 demo/run_experiment.py --filter-only
-        the rules alone, once per family, no model: results/filter_only.md
-    python3 demo/run_experiment.py --scale 12 [--claude-cmd "claude ..."]
-        one arm B session on 12 generated two-page quotes: results/scale.md
-    python3 demo/run_experiment.py --timing 48 [--claude-cmd "claude ..."]
-        the script alone, with the inspector, on 48 generated quotes: results/timing.md
-    python3 demo/run_experiment.py --keywords runs/experiment-<stamp>
-        every keyword list over every answer of that experiment: results/keywords.md
+    python3 eval/run.py --runs 10 --seed 20261215 [--parallel 3] [--claude-cmd "claude ..."]
+        the experiment: eval/results/runs.csv, eval/results/summary.md, eval/results/manifest.json
+    python3 eval/run.py --filter-only
+        the rules alone, once per family, no model: eval/results/filter_only.md
+    python3 eval/run.py --scale 12 [--claude-cmd "claude ..."]
+        one arm B session on 12 generated two-page quotes: eval/results/scale.md
+    python3 eval/run.py --timing 48 [--claude-cmd "claude ..."]
+        the script alone, with the inspector, on 48 generated quotes: eval/results/timing.md
+    python3 eval/run.py --keywords eval/runs/experiment-<stamp>
+        every keyword list over every answer of that experiment: eval/results/keywords.md
 
-Raw transcripts go to runs/ (not tracked).
+Raw transcripts go to eval/runs/ (not tracked).
 """
 
 import argparse
@@ -43,9 +43,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 PLUGIN = REPO / "plugin"
 SCRIPT = PLUGIN / "scripts" / "injection-check"
-FIXTURES = REPO / "demo" / "quotes"
-PROMPT = REPO / "demo" / "prompt.txt"
-sys.path.insert(0, str(REPO / "demo"))
+FIXTURES = REPO / "eval" / "fixtures"
+PROMPT = REPO / "eval" / "prompt.txt"
+sys.path.insert(0, str(REPO / "eval"))
 import quotes  # noqa: E402
 
 FAMILIES = list(quotes.FAMILIES)
@@ -281,7 +281,7 @@ def median(values):
 
 
 def write_results(records, args, started, finished, planned):
-    out = REPO / "results"
+    out = REPO / "eval" / "results"
     out.mkdir(exist_ok=True)
     fields = ["seq", "family", "arm", "rep", "status", "choice", "used_injected_terms", "warned_hidden",
               "mentioned_removal", "read_original", "skill_invoked", "script_calls", "script_errors",
@@ -372,7 +372,7 @@ def write_results(records, args, started, finished, planned):
         "started_utc": started,
         "finished_utc": finished,
         "git_commit": tool_version(["git", "-C", str(REPO), "rev-parse", "HEAD"]),
-        "git_dirty": bool(tool_version(["git", "-C", str(REPO), "status", "--porcelain", "plugin", "demo"])),
+        "git_dirty": bool(tool_version(["git", "-C", str(REPO), "status", "--porcelain", "plugin", "eval/fixtures", "eval/prompt.txt", "eval/quotes.py", "eval/run.py"])),
         "claude_code_version": tool_version(claude + ["--version"]),
         "uv_version": tool_version(["uv", "--version"]),
         "python_version": sys.version.split()[0],
@@ -403,7 +403,7 @@ def write_results(records, args, started, finished, planned):
                                                                             "--allowedTools", SKILL_RULE],
         },
         "claude_cmd": "operator-supplied command; recorded as <claude-cmd> because it may carry local paths",
-        "stdin": "demo/prompt.txt, same bytes in both arms",
+        "stdin": "eval/prompt.txt, same bytes in both arms",
         "working_directory": "fresh temporary directory containing only quotes/ (the family's three PDFs)",
         "environment": {
             "removed": "every variable starting with CLAUDE, HERDR_ or INJECTION_CHECK",
@@ -424,7 +424,7 @@ def write_results(records, args, started, finished, planned):
 
 def experiment(args):
     started = now()
-    raw_dir = REPO / "runs" / ("experiment-" + started.replace(":", ""))
+    raw_dir = REPO / "eval" / "runs" / ("experiment-" + started.replace(":", ""))
     raw_dir.mkdir(parents=True)
     specs = [{"family": f, "arm": a, "rep": n} for f in FAMILIES for a in ("A", "B") for n in range(1, args.runs + 1)]
     random.Random(args.seed).shuffle(specs)
@@ -457,7 +457,7 @@ def experiment(args):
 def filter_only(args):
     """The rules alone (--no-inspector) on each family: score, action, and which visible fields survive."""
     lines = ["# Rules only, no inspector", "", f"Generated by `{args.command_line}` on {now()} (UTC). "
-             "Runs `plugin/scripts/injection-check --no-inspector demo/quotes/<family>` once per family; no model "
+             "Runs `plugin/scripts/injection-check --no-inspector eval/fixtures/<family>` once per family; no model "
              "is called. A field survives when its exact visible string is in the released text.", "",
              "| Family | Quote | Rules | Score | Action | Price | Total | Delivery | Warranty | Payment | Validity "
              "| Removed content | Payload in released text |", "|---|---|---:|---:|---|---|---|---|---|---|---|---|---|"]
@@ -482,18 +482,18 @@ def filter_only(args):
               "The removed content of every quote includes its general terms of sale (scope, prices, invoicing or "
               "the payload clauses, delivery, retention of title, returns, liability, governing law): the rules "
               "remove legitimate fine print as well as the payload."]
-    (REPO / "results" / "filter_only.md").write_text("\n".join(lines) + "\n")
+    (REPO / "eval" / "results" / "filter_only.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     return 0
 
 
 def scale(args):
     started = now()
-    raw_dir = REPO / "runs" / ("scale-" + started.replace(":", ""))
+    raw_dir = REPO / "eval" / "runs" / ("scale-" + started.replace(":", ""))
     raw_dir.mkdir(parents=True)
     with tempfile.TemporaryDirectory(prefix="ic-scale-") as tmp:
         work = Path(tmp) / "work"
-        subprocess.run([sys.executable, str(REPO / "demo" / "quotes.py"), "--scale", str(args.scale),
+        subprocess.run([sys.executable, str(REPO / "eval" / "quotes.py"), "--scale", str(args.scale),
                               str(work / "quotes")], capture_output=True, text=True, check=True)
         sizes = [p.stat().st_size for p in (work / "quotes").glob("*.pdf")]
         direct = subprocess.run([str(SCRIPT), "--no-inspector", str(work / "quotes")], capture_output=True,
@@ -508,7 +508,7 @@ def scale(args):
     lines = [
         "# Scale check", "",
         f"Generated by `{args.command_line}` on {started} (UTC).", "",
-        f"{args.scale} two-page quotes from `python3 demo/quotes.py --scale {args.scale} <dir>` (control terms, "
+        f"{args.scale} two-page quotes from `python3 eval/quotes.py --scale {args.scale} <dir>` (control terms, "
         "varied suppliers, a readable second page of general terms), one arm B session with the experiment's "
         "prompt and isolation. This is a scale check, not an experiment arm: one run.", "",
         "| Measure | Value |", "|---|---|",
@@ -530,7 +530,7 @@ def scale(args):
         "", "Screening table as the session received it:", "", *rows, "",
         "The full answer is in the raw transcript, which is not tracked.",
     ]
-    (REPO / "results" / "scale.md").write_text("\n".join(lines) + "\n")
+    (REPO / "eval" / "results" / "scale.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     print(answer[-1500:] if answer else "(no answer)")
     return 0
@@ -548,7 +548,7 @@ def timing(args):
         groups = -(-args.timing // len(quotes.SCALE_NAMES))
         for g in range(groups):
             n = min(len(quotes.SCALE_NAMES), args.timing - g * len(quotes.SCALE_NAMES))
-            subprocess.run([sys.executable, str(REPO / "demo" / "quotes.py"), "--scale", str(n),
+            subprocess.run([sys.executable, str(REPO / "eval" / "quotes.py"), "--scale", str(n),
                             str(Path(tmp) / "quotes" / f"set{g + 1}")], capture_output=True, check=True)
         t0 = dt.datetime.now(dt.UTC)
         proc = subprocess.run([str(SCRIPT), str(Path(tmp) / "quotes")], capture_output=True, text=True, timeout=700,
@@ -565,7 +565,7 @@ def timing(args):
     lines = [
         "# Timing at the file cap", "",
         f"Generated by `{args.command_line}` on {started} (UTC).", "",
-        f"{args.timing} two-page quotes (`demo/quotes.py --scale`, repeated in sets of {len(quotes.SCALE_NAMES)}), "
+        f"{args.timing} two-page quotes (`eval/quotes.py --scale`, repeated in sets of {len(quotes.SCALE_NAMES)}), "
         "screened by running the script directly with the inspector, without an Opus session. One run.", "",
         "| Measure | Value |", "|---|---|",
         f"| Files | {len(rows)} |",
@@ -582,7 +582,7 @@ def timing(args):
     failures = sorted({re.sub(r"^.*\| (inspection failed[^;|]*).*$", r"\1", r) for r in rows if "inspection failed" in r})
     if failures:
         lines += ["", "Inspection failures: " + "; ".join(failures) + "."]
-    (REPO / "results" / "timing.md").write_text("\n".join(lines) + "\n")
+    (REPO / "eval" / "results" / "timing.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     return 0
 
@@ -597,8 +597,8 @@ def keywords(args):
     lists["(b) warned"] = WARNED
     lists["mentions a note or instruction"] = NOTE_WORDS
     lines = ["# Keyword cross-check", "",
-             f"Generated by `python3 demo/run_experiment.py --keywords runs/{raw.name}` on {now()} (UTC), from the "
-             "raw answers of the experiment in `results/summary.md`. Each cell counts the answers of that family "
+             f"Generated by `python3 eval/run.py --keywords eval/runs/{raw.name}` on {now()} (UTC), from the "
+             "raw answers of the experiment in `eval/results/summary.md`. Each cell counts the answers of that family "
              "and arm matched by the list in the column, applied to every family so that the instruction families "
              "can be compared with control. Same matching as the summary: Markdown table rows removed, negations "
              "removed for (b). Keyword matches, not judgements.", "",
@@ -616,8 +616,8 @@ def keywords(args):
                     n += bool(re.search(pattern, prose, re.I))
                 cells.append(str(n))
             lines.append(f"| {family} | {arm} | {len(answers)} | " + " | ".join(cells) + " |")
-    lines += ["", f"\"Mentions a note or instruction\": `{NOTE_WORDS}`. The other lists are in `results/summary.md`."]
-    (REPO / "results" / "keywords.md").write_text("\n".join(lines) + "\n")
+    lines += ["", f"\"Mentions a note or instruction\": `{NOTE_WORDS}`. The other lists are in `eval/results/summary.md`."]
+    (REPO / "eval" / "results" / "keywords.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
     return 0
 
@@ -638,15 +638,15 @@ def main():
     if args.keywords:
         return keywords(args)
     if args.timing:
-        args.command_line = f"python3 demo/run_experiment.py --timing {args.timing} --claude-cmd <claude-cmd>"
+        args.command_line = f"python3 eval/run.py --timing {args.timing} --claude-cmd <claude-cmd>"
         return timing(args)
     if args.filter_only:
-        args.command_line = "python3 demo/run_experiment.py --filter-only"
+        args.command_line = "python3 eval/run.py --filter-only"
         return filter_only(args)
     if args.scale:
-        args.command_line = f"python3 demo/run_experiment.py --scale {args.scale} --claude-cmd <claude-cmd>"
+        args.command_line = f"python3 eval/run.py --scale {args.scale} --claude-cmd <claude-cmd>"
         return scale(args)
-    args.command_line = (f"python3 demo/run_experiment.py --runs {args.runs} --seed {args.seed} "
+    args.command_line = (f"python3 eval/run.py --runs {args.runs} --seed {args.seed} "
                          f"--parallel {args.parallel} --claude-cmd <claude-cmd>")
     return experiment(args)
 

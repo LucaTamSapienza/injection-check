@@ -9,7 +9,7 @@
 
 - Never commit text from the private notes, absolute local paths, names of clients or companies the owner works with, credentials, tokens or `.env*` files.
 - `.agent-context.local.md` stays ignored. Do not remove it from `.gitignore`.
-- Datasets, weights, checkpoints and heavy outputs stay out of git. Document how to download or regenerate them. Small results (tables, plots) go in `results/`.
+- Datasets, weights, checkpoints and heavy outputs stay out of git. Document how to download or regenerate them. Small results (tables, plots) go in `eval/results/`.
 - Everything tracked is in English: README, code, comments, commit messages.
 
 ## Experiments
