@@ -1,0 +1,13 @@
+#!/bin/sh
+# PreToolUse hook of the plugin. Most tool calls happen in sessions that never
+# screened anything: for those this exits at once, without starting Python.
+# The screening script writes one record per session under the same temp
+# directory; only then does guard.py decide.
+set -u
+
+dir="${TMPDIR:-/tmp}"
+record="${dir%/}/injection-check/sessions/${CLAUDE_CODE_SESSION_ID:-none}.json"
+[ -f "$record" ] || exit 0
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+exec uv run --project "$root" --locked --no-config --quiet python -I -B "$root/scripts/guard.py"

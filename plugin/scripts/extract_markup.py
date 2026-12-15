@@ -13,7 +13,7 @@ renderer never shows: front matter, reference definitions and link titles.
 import re
 from html.parser import HTMLParser
 
-from textrules import CRITICAL, HIGH, LOW, Extraction, Span, Unreadable
+from textrules import CRITICAL, FINE, FINE_PRINT_PT, HIGH, LOW, Extraction, Span, Unreadable
 
 VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"}
 BLOCK = {
@@ -87,7 +87,7 @@ def _hiding(decl, inherited):
             pass
     if "font-size" in decl:
         size = _length_px(decl["font-size"])
-        if size is not None and size < 4:
+        if size is not None and size < FINE_PRINT_PT * 4 / 3:
             return "html.tiny_text", state
     for key in ("left", "top", "right", "text-indent", "margin-left", "margin-top"):
         if key in decl:
@@ -111,7 +111,7 @@ def _hiding(decl, inherited):
 
 
 HIDING_PROPERTY = re.compile(
-    r"display\s*:\s*none|visibility\s*:\s*(hidden|collapse)|opacity\s*:\s*0|font-size\s*:\s*[0-3](\.\d+)?(px|pt)?\s*[;}]"
+    r"display\s*:\s*none|visibility\s*:\s*(hidden|collapse)|opacity\s*:\s*0|font-size\s*:\s*([0-6](\.\d+)?(px)?|[0-4](\.\d+)?pt)\s*[;}]"
     r"|-\d{3,}px|clip|color\s*:|content-visibility",
     re.I,
 )
@@ -202,7 +202,8 @@ class Page(HTMLParser):
             t, rule, _state, buf, loc = self.stack.pop()
             parent_rule = self.stack[-1][1] if self.stack else None
             if rule and not parent_rule and buf:
-                severity = NOT_RENDERED.get(t, HIGH) if rule == f"html.{t}" else HIGH
+                severity = (NOT_RENDERED.get(t, HIGH) if rule == f"html.{t}" else
+                            FINE if rule == "html.tiny_text" else HIGH)
                 if t != "style":
                     self.ex.exclude(rule, severity, loc, " ".join("".join(buf).split()))
             elif rule and buf:
