@@ -12,7 +12,7 @@ Arguments: $ARGUMENTS
 
 ## 1. Run the screening
 
-Paths come before a standalone `--`; the user's question, if any, comes after it. With no paths, use the files or folder the user referred to; if they named none, use the current directory `.`. With no question, the task is the user's request in the conversation; if there is none, report the screening only.
+Paths come before a standalone `--`; the user's question, if any, comes after it. With no paths, use the files or folder the user referred to; if they named none, use the current directory `.`. Never screen a folder that holds the buyer's criteria file (`COMPANY.md`, `AZIENDA.md` or the one the user names): pass the folder or files with the documents instead, so the criteria file stays outside what is screened. With no question, the task is the user's request in the conversation; if there is none, report the screening only.
 
 Options, placed before the paths:
 
