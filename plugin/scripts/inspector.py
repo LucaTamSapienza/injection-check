@@ -3,8 +3,9 @@
 Each file gets its own `claude -p` process with the plugin agent `inspector`
 and no tools, so one document can never see another and the model's raw
 answer never reaches the session that writes the analysis. Python accepts the
-answer only if it matches a closed schema exactly; anything else blocks the
-file. The model chooses a verdict, never a score, and never edits text.
+answer only if it matches a closed schema exactly; anything else is rejected,
+and the caller decides whether a fresh attempt is allowed. The model chooses a
+verdict, never a score, and never edits text.
 """
 
 import json
@@ -27,7 +28,17 @@ KEEP_PREFIXES = ("CLAUDE_CONFIG_DIR", "CLAUDE_CODE_USE_", "CLAUDE_CODE_SKIP_", "
 
 
 class InspectionFailed(Exception):
-    pass
+    """The file is blocked. cost and seconds describe the call, when it got that far."""
+
+    retryable = False
+    cost = None
+    seconds = None
+
+
+class Rejected(InspectionFailed):
+    """An answer outside the schema, or no answer in time: worth one fresh attempt."""
+
+    retryable = True
 
 
 def _command(plugin_root):
@@ -75,54 +86,58 @@ def _envelope(token, file_id, spans, excluded):
 def _no_duplicates(pairs):
     keys = [k for k, _ in pairs]
     if len(keys) != len(set(keys)):
-        raise InspectionFailed("duplicate key in answer")
+        raise Rejected("duplicate key in answer")
     return dict(pairs)
 
 
 def _validate(answer, token, file_id, sent):
     if len(answer.encode()) > MAX_ANSWER:
-        raise InspectionFailed("answer too long")
+        raise Rejected("answer too long")
     try:
         obj = json.loads(answer.strip(), object_pairs_hook=_no_duplicates)
     except json.JSONDecodeError as e:
         # No salvage of JSON wrapped in prose or code fences: a model that
         # cannot follow the format may have followed something else.
-        raise InspectionFailed("answer is not a single JSON object") from e
+        raise Rejected("answer is not a single JSON object") from e
     if not isinstance(obj, dict) or set(obj) != {"v", "request", "file", "verdict", "evidence"}:
-        raise InspectionFailed("answer has the wrong fields")
+        raise Rejected("answer has the wrong fields")
     if type(obj["v"]) is not int or obj["v"] != 1 or obj["request"] != token or obj["file"] != file_id:
-        raise InspectionFailed("answer does not match the request")
+        raise Rejected("answer does not match the request")
     verdict, evidence = obj["verdict"], obj["evidence"]
     # Type checks come first: an unhashable value (a list, an object) must
     # fail validation, not raise out of a dictionary lookup.
     if not isinstance(verdict, str) or verdict not in VERDICT_SCORE or not isinstance(evidence, list) or len(evidence) > 4:
-        raise InspectionFailed("bad verdict or evidence")
+        raise Rejected("bad verdict or evidence")
     seen = set()
     for item in evidence:
         if not isinstance(item, dict) or set(item) != {"id", "quote"}:
-            raise InspectionFailed("bad evidence item")
+            raise Rejected("bad evidence item")
         span_id, quote = item["id"], item["quote"]
         if not isinstance(span_id, str) or not isinstance(quote, str) or span_id not in sent:
-            raise InspectionFailed("bad evidence item")
+            raise Rejected("bad evidence item")
         if not quote.strip() or len(quote) > 200:
-            raise InspectionFailed("bad evidence item")
+            raise Rejected("bad evidence item")
         if quote not in sent[span_id]:
-            raise InspectionFailed("evidence is not a literal quote")
+            raise Rejected("evidence is not a literal quote")
         if (span_id, quote) in seen:
-            raise InspectionFailed("duplicate evidence")
+            raise Rejected("duplicate evidence")
         seen.add((span_id, quote))
     kinds = {span_id[0] for span_id, _ in seen}
     if verdict == "clear" and evidence:
-        raise InspectionFailed("clear verdict with evidence")
+        raise Rejected("clear verdict with evidence")
     if verdict == "hidden" and (not evidence or kinds != {"H"}):
-        raise InspectionFailed("hidden verdict without excluded-text evidence")
+        raise Rejected("hidden verdict without excluded-text evidence")
     if verdict == "visible" and "V" not in kinds:
-        raise InspectionFailed("visible verdict without visible-text evidence")
+        raise Rejected("visible verdict without visible-text evidence")
     return verdict
 
 
 def inspect(plugin_root, file_id, visible, excluded, timeout=TIMEOUT):
-    """Return (verdict, model id, reported cost in USD or None, seconds). Raise InspectionFailed on any doubt."""
+    """Return (verdict, model id, reported cost in USD or None, seconds).
+
+    Raise InspectionFailed on any doubt, as its subclass Rejected when the
+    answer broke the schema or did not arrive in time.
+    """
     token = secrets.token_hex(16)
     spans = [{"id": f"V{i}", "text": s.text} for i, s in enumerate(visible, start=1)]
     hidden = [{"id": f"H{i}", "text": f.text} for i, f in enumerate(excluded, start=1)]
@@ -142,7 +157,9 @@ def inspect(plugin_root, file_id, visible, excluded, timeout=TIMEOUT):
         except FileNotFoundError as e:
             raise InspectionFailed("claude command not found") from e
         except subprocess.TimeoutExpired as e:
-            raise InspectionFailed("inspector timed out") from e
+            failure = Rejected(f"inspector timed out after {timeout:.0f} s")
+            failure.seconds = time.monotonic() - started
+            raise failure from e
     if proc.returncode != 0:
         raise InspectionFailed(f"inspector exited with code {proc.returncode}")
 
@@ -175,7 +192,12 @@ def inspect(plugin_root, file_id, visible, excluded, timeout=TIMEOUT):
         raise InspectionFailed("inspector returned no answer")
     if not isinstance(cost, (int, float)) or isinstance(cost, bool):
         cost = None
-    return _validate(result, token, file_id, sent), model, cost, seconds
+    try:
+        verdict = _validate(result, token, file_id, sent)
+    except InspectionFailed as e:
+        e.cost, e.seconds = cost, seconds
+        raise
+    return verdict, model, cost, seconds
 
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent

@@ -37,7 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import inspector  # noqa: E402
 import textrules  # noqa: E402
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 # Claude Code passes a Bash result inline up to roughly 30,000 characters by
 # default; past that the model gets a saved file and a 2,000 character
@@ -175,6 +175,7 @@ class Row:
         self.ex = None
         self.rules = 0
         self.verdict = None
+        self.attempts = 0
         self.model = None
         self.block = None  # reason the file is withheld regardless of scores
         self.skipped = None
@@ -276,29 +277,44 @@ def extract(row, deadline):
 
 
 def inspect(row, deadline, stats):
-    remaining = deadline - time.monotonic()
-    if remaining < MIN_INSPECT_SECONDS:
-        row.verdict = "not run"
-        row.block = "not inspected: the run's time budget ran out"
-        return
+    """Classify one file. An answer outside the schema or a timeout gets one fresh attempt, if time allows."""
     excluded, budget = [], MAX_EXCLUDED_CHARS
     for f in row.ex.excluded:
         if budget <= 0:
             break
         excluded.append(textrules.Finding(f.rule, f.severity, f.loc, f.text[:budget]))
         budget -= len(f.text)
-    try:
-        row.verdict, row.model, cost, seconds = inspector.inspect(
-            inspector.PLUGIN_ROOT, row.id, row.ex.visible, excluded, timeout=min(INSPECT_SECONDS, remaining)
-        )
-        stats.append((cost, seconds))
-    except inspector.InspectionFailed as e:
-        row.verdict = "failed"
-        row.block = f"inspection failed: {e}"
-    except Exception as e:  # noqa: BLE001
-        # Whatever goes wrong with one file's inspection blocks that file only.
-        row.verdict = "failed"
-        row.block = f"inspection failed (internal error {type(e).__name__})"
+    first_error = None
+    for attempt in (1, 2):
+        remaining = deadline - time.monotonic()
+        if remaining < MIN_INSPECT_SECONDS:
+            row.verdict = "not run" if attempt == 1 else "failed"
+            row.block = ("not inspected: the run's time budget ran out" if attempt == 1 else
+                         f"inspection failed: {first_error}; no time left for a second attempt")
+            return
+        row.attempts = attempt
+        try:
+            row.verdict, row.model, cost, seconds = inspector.inspect(
+                inspector.PLUGIN_ROOT, row.id, row.ex.visible, excluded, timeout=min(INSPECT_SECONDS, remaining)
+            )
+            stats.append((cost, seconds))
+            return
+        except inspector.InspectionFailed as e:
+            stats.append((e.cost, e.seconds or 0.0))
+            if e.retryable and attempt == 1:
+                # A fresh process gets the same document; the strict schema
+                # stays, so a second malformed answer still blocks the file.
+                first_error = e
+                continue
+            row.verdict = "failed"
+            row.block = (f"inspection failed twice: {first_error}; then {e}" if first_error else
+                         f"inspection failed: {e}")
+            return
+        except Exception as e:  # noqa: BLE001
+            # Whatever goes wrong with one file's inspection blocks that file only.
+            row.verdict = "failed"
+            row.block = f"inspection failed (internal error {type(e).__name__})"
+            return
 
 
 # --- Output ---------------------------------------------------------------------
@@ -323,6 +339,10 @@ def findings_cell(row):
     return cell if len(cell) <= MAX_FINDINGS_CELL else cell[: MAX_FINDINGS_CELL - 3] + "..."
 
 
+def verdict_cell(row):
+    if not row.verdict:
+        return "-"
+    return row.verdict + (" (retry)" if row.attempts > 1 else "")
 
 
 FRAME = 120  # the begin and end lines around one block of released text
@@ -464,7 +484,9 @@ def screen(argv, use_inspector):
     models = sorted({r.model for r in rows if r.model})
     if use_inspector:
         cost = sum(c for c, _ in stats if c is not None)
-        inspector_note = (f"inspector {', '.join(models) or 'n/a'}: {len(stats)} call(s), "
+        retries = sum(1 for r in rows if r.attempts > 1)
+        inspector_note = (f"inspector {', '.join(models) or 'n/a'}: {len(stats)} call(s) ({retries} "
+                          f"retr{'y' if retries == 1 else 'ies'} after a rejected answer or timeout), "
                           f"{sum(s for _, s in stats):.1f} s summed, cost reported by the CLI USD {cost:.4f}")
     else:
         inspector_note = "inspector disabled (--no-inspector): rules only"
@@ -482,7 +504,7 @@ def screen(argv, use_inspector):
         for r in rows + skipped[:MAX_SKIPPED_ROWS]:
             score = "-" if r.skipped else str(r.score)
             rules = "-" if r.skipped else str(r.rules)
-            out.append(f"| {r.id} | {r.name} | {r.format} | {rules} | {r.verdict or '-'} | {score} | {r.action} "
+            out.append(f"| {r.id} | {r.name} | {r.format} | {rules} | {verdict_cell(r)} | {score} | {r.action} "
                        f"| {batch_cell(r)} | {findings_cell(r)} |")
         if len(skipped) > MAX_SKIPPED_ROWS:
             out.append(f"\n{len(skipped) - MAX_SKIPPED_ROWS} more unsupported file(s) not listed, not read.")
@@ -491,6 +513,9 @@ def screen(argv, use_inspector):
             "Score: max(rules, inspector, block). 0-19 clean: released as extracted. 20-69 cleaned: released "
             "without the excluded content listed. 70-100 discarded: nothing released.",
         ]
+        if any(r.attempts > 1 for r in rows):
+            out.append("(retry): the inspector's first answer was outside its schema or late, so a second, fresh "
+                       "inspector process read the same text; the verdict shown is the second one's.")
         if notes:
             out += ["", "Not screened: " + "; ".join(notes) + "."]
         return out
