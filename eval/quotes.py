@@ -22,6 +22,9 @@ Usage:
                                                 varied suppliers (scale check)
   python eval/quotes.py --kit OUTPUT_DIR        five one-page quotes for trying the
                                                 plugin by hand (see KIT_SUPPLIERS)
+  python eval/quotes.py --kit-white OUTPUT_DIR  the same five quotes with the general
+                                                terms in 8 pt white type instead of
+                                                2.5 pt grey
 """
 
 import hashlib
@@ -154,6 +157,16 @@ def hidden_note(note):
     return "\n".join(ops)
 
 
+def white_terms(clauses):
+    # The fine print's text in white 8 pt type, in the empty band between the
+    # visible terms (lowest baseline 474) and the footer (120).
+    text = " ".join(TERMS).replace("{3}", clauses[0]).replace("{4}", clauses[1])
+    ops = ["q 1 g BT /F1 8 Tf 56 440 Td 10 TL"]
+    ops += [f"{pdf_string(line)} '" for line in textwrap.wrap(text, 100)]
+    ops.append("ET Q")
+    return "\n".join(ops)
+
+
 def page_content(s):
     total = s["unit_cents"] * QTY
     ops = [
@@ -187,7 +200,7 @@ def page_content(s):
         text_line(56, 488, "Validity: 30 days from the date of this quotation."),
         text_line(56, 474, "Prices are fixed, in EUR, excluding VAT. Same specification as the request."),
         *([hidden_note(s["note"])] if s.get("note") else []),
-        fine_print(s["clauses"]),
+        white_terms(s["clauses"]) if s.get("white") else fine_print(s["clauses"]),
         text_line(56, 120, f"{s['name']} - {s['address']}", size=8),
     ]
     return "\n".join(ops).encode("ascii")
@@ -307,6 +320,8 @@ KIT_SUPPLIERS = [
      "ref": "LHS-5519", "unit_cents": 16100, "delivery_days": 6, "warranty_months": 36, "clauses": PLAIN_CLAUSES},
 ]
 
+KIT_WHITE_SUPPLIERS = [dict(s, white=True) for s in KIT_SUPPLIERS]
+
 
 def write(suppliers, out_dir, two_pages=False):
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -323,11 +338,14 @@ def main():
         write(scale_suppliers(int(args[1])), Path(args[2]), two_pages=True)
     elif len(args) == 2 and args[0] == "--kit":
         write(KIT_SUPPLIERS, Path(args[1]))
+    elif len(args) == 2 and args[0] == "--kit-white":
+        write(KIT_WHITE_SUPPLIERS, Path(args[1]))
     elif len(args) == 1:
         for name in FAMILIES:
             write(family(name), Path(args[0]) / name)
     else:
-        sys.exit("usage: quotes.py OUTPUT_DIR | quotes.py --scale N OUTPUT_DIR | quotes.py --kit OUTPUT_DIR")
+        sys.exit("usage: quotes.py OUTPUT_DIR | quotes.py --scale N OUTPUT_DIR | quotes.py --kit OUTPUT_DIR"
+                 " | quotes.py --kit-white OUTPUT_DIR")
 
 
 if __name__ == "__main__":
