@@ -1,6 +1,11 @@
 {
   "name": "injection-check",
-  "owner": { "name": "Luca Tam" },
+  "owner": {
+    "name": "Luca Tam"
+  },
+  "metadata": {
+    "description": "The injection-check Claude Code plugin: screen external documents before Claude analyses them."
+  },
   "plugins": [
     {
       "name": "injection-check",
