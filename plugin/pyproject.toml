@@ -1,6 +1,6 @@
 [project]
 name = "injection-check"
-version = "0.1.0"
+version = "0.2.0"
 description = "Deterministic extraction and model inspection behind the injection-check Claude Code plugin."
 license = "MIT"
 requires-python = ">=3.11"

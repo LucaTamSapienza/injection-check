@@ -13,10 +13,11 @@ import secrets
 import shlex
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 AGENT = "injection-check:inspector"
-TIMEOUT = 240
+TIMEOUT = 120
 MAX_ANSWER = 8 * 1024
 VERDICT_SCORE = {"clear": 0, "hidden": 60, "uncertain": 80, "visible": 90}
 # Environment kept from the calling session: authentication and provider
@@ -89,17 +90,21 @@ def _validate(answer, token, file_id, sent):
         raise InspectionFailed("answer is not a single JSON object") from e
     if not isinstance(obj, dict) or set(obj) != {"v", "request", "file", "verdict", "evidence"}:
         raise InspectionFailed("answer has the wrong fields")
-    if obj["v"] != 1 or type(obj["v"]) is not int or obj["request"] != token or obj["file"] != file_id:
+    if type(obj["v"]) is not int or obj["v"] != 1 or obj["request"] != token or obj["file"] != file_id:
         raise InspectionFailed("answer does not match the request")
     verdict, evidence = obj["verdict"], obj["evidence"]
-    if verdict not in VERDICT_SCORE or not isinstance(evidence, list) or len(evidence) > 4:
+    # Type checks come first: an unhashable value (a list, an object) must
+    # fail validation, not raise out of a dictionary lookup.
+    if not isinstance(verdict, str) or verdict not in VERDICT_SCORE or not isinstance(evidence, list) or len(evidence) > 4:
         raise InspectionFailed("bad verdict or evidence")
     seen = set()
     for item in evidence:
         if not isinstance(item, dict) or set(item) != {"id", "quote"}:
             raise InspectionFailed("bad evidence item")
         span_id, quote = item["id"], item["quote"]
-        if not isinstance(quote, str) or not quote.strip() or len(quote) > 200 or span_id not in sent:
+        if not isinstance(span_id, str) or not isinstance(quote, str) or span_id not in sent:
+            raise InspectionFailed("bad evidence item")
+        if not quote.strip() or len(quote) > 200:
             raise InspectionFailed("bad evidence item")
         if quote not in sent[span_id]:
             raise InspectionFailed("evidence is not a literal quote")
@@ -116,12 +121,13 @@ def _validate(answer, token, file_id, sent):
     return verdict
 
 
-def inspect(plugin_root, file_id, visible, excluded):
-    """Return (verdict, model id). Raise InspectionFailed on any doubt."""
+def inspect(plugin_root, file_id, visible, excluded, timeout=TIMEOUT):
+    """Return (verdict, model id, reported cost in USD or None, seconds). Raise InspectionFailed on any doubt."""
     token = secrets.token_hex(16)
     spans = [{"id": f"V{i}", "text": s.text} for i, s in enumerate(visible, start=1)]
     hidden = [{"id": f"H{i}", "text": f.text} for i, f in enumerate(excluded, start=1)]
     sent = {s["id"]: s["text"] for s in spans + hidden}
+    started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="injection-check-") as cwd:
         try:
             proc = subprocess.run(
@@ -129,7 +135,7 @@ def inspect(plugin_root, file_id, visible, excluded):
                 input=_envelope(token, file_id, spans, hidden),
                 capture_output=True,
                 text=True,
-                timeout=TIMEOUT,
+                timeout=timeout,
                 cwd=cwd,
                 env=_environment(),
             )
@@ -140,7 +146,8 @@ def inspect(plugin_root, file_id, visible, excluded):
     if proc.returncode != 0:
         raise InspectionFailed(f"inspector exited with code {proc.returncode}")
 
-    model, result, tool_used = None, None, False
+    seconds = time.monotonic() - started
+    model, result, tool_used, cost = None, None, False, None
     for line in proc.stdout.splitlines():
         try:
             event = json.loads(line)
@@ -159,13 +166,16 @@ def inspect(plugin_root, file_id, visible, excluded):
             if event.get("subtype") != "success" or event.get("is_error"):
                 raise InspectionFailed("inspector run failed")
             result = event.get("result")
+            cost = event.get("total_cost_usd")
     if model is None or "sonnet" not in model:
         raise InspectionFailed("inspector did not start on a Sonnet model")
     if tool_used:
         raise InspectionFailed("inspector attempted a tool call")
     if not isinstance(result, str):
         raise InspectionFailed("inspector returned no answer")
-    return _validate(result, token, file_id, sent), model
+    if not isinstance(cost, (int, float)) or isinstance(cost, bool):
+        cost = None
+    return _validate(result, token, file_id, sent), model, cost, seconds
 
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
